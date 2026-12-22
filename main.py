@@ -1,5 +1,6 @@
 """Punkt wejścia do aplikacji OrderFlow."""
 
+from cancellation import cancel_order, check_cancellation
 from customers import find_customer_by_id, get_customer_name, load_customers
 from orders import (
     DELIVERY_METHODS,
@@ -23,6 +24,7 @@ from products import (
     get_available_products,
     load_products,
 )
+from time_utils import get_current_datetime
 from validation import is_valid_identifier, parse_positive_integer
 
 
@@ -36,6 +38,7 @@ def show_menu():
     print("3. Utwórz zamówienie")
     print("4. Zmień status zamówienia")
     print("5. Raport zamówień")
+    print("6. Anuluj zamówienie")
     print("0. Zakończ")
     print("-" * 44)
 
@@ -214,6 +217,58 @@ def handle_status_change():
     print(f'Status zamówienia {order["id"]} zmieniono na {new_status}.\n')
 
 
+CONFIRMATION_ANSWERS = {"t", "tak"}
+
+
+def handle_order_cancellation():
+    """Obsługuje anulowanie zamówienia z potwierdzeniem pracownika."""
+    # 1. Walidacja ID i wyszukanie zamówienia
+    order_id = input("Podaj ID zamówienia do anulowania: ").strip()
+    if not is_valid_identifier(order_id, "ORD"):
+        print("ID zamówienia powinno mieć format ORD-0001.\n")
+        return
+
+    orders = load_orders()
+    order = find_order_by_id(orders, order_id)
+    if order is None:
+        print(f"Nie znaleziono zamówienia o ID {order_id.upper()}.\n")
+        return
+
+    # 2. Sprawdzenie reguł przed pytaniem o potwierdzenie (AC-13)
+    allowed, reason = check_cancellation(order, get_current_datetime())
+    if not allowed:
+        print(f'Nie można anulować zamówienia {order["id"]}. {reason}\n')
+        return
+
+    # 3. Podsumowanie i potwierdzenie pracownika
+    show_section("ANULOWANIE ZAMÓWIENIA", 50)
+    print(f'Zamówienie: {order["id"]}')
+    print(f'Status: {order["status"]}')
+    print(f'Płatność: {order["payment_method"]}')
+
+    answer = input("Czy na pewno anulować zamówienie? (t/n): ")
+    if answer.strip().lower() not in CONFIRMATION_ANSWERS:
+        print("Anulowanie przerwane. Zamówienie nie zostało zmienione.\n")
+        return
+
+    # 4. Ponowne sprawdzenie reguł i zmiana statusu (AC-14)
+    try:
+        refund_needed = cancel_order(order, get_current_datetime())
+    except ValueError as error:
+        print(f'Nie można anulować zamówienia {order["id"]}. {error}\n')
+        return
+
+    # 5. Zapis i komunikat wyniku
+    save_orders(orders)
+    print(f'Zamówienie {order["id"]} zostało anulowane. Status: {order["status"]}.')
+    if refund_needed:
+        print(
+            "Uwaga: zamówienie było opłacone. "
+            "Zwrot środków klientowi należy wykonać ręcznie poza OrderFlow."
+        )
+    print()
+
+
 def handle_order_report():
     """Obsługuje wyświetlenie podsumowania zamówień."""
     show_section("RAPORT ZAMÓWIEŃ", 50)
@@ -228,6 +283,7 @@ def main():
         "3": handle_order_creation,
         "4": handle_status_change,
         "5": handle_order_report,
+        "6": handle_order_cancellation,
     }
 
     while True:
